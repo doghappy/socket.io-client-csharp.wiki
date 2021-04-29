@@ -202,7 +202,7 @@ class MyJsonSerializer : SystemTextJsonSerializer
 // ...
 
 var client = new SocketIO("http://localhost:11000/");
-client.JsonSerializer = new MyJsonSerializer();
+client.JsonSerializer = new MyJsonSerializer(client.Options.EIO);
 ```
 
 ### Custom JsonSerializerSettings/Newtonsoft.Json
@@ -228,7 +228,7 @@ class MyJsonSerializer : NewtonsoftJsonSerializer
 // ...
 
 var client = new SocketIO("http://localhost:11000/");
-client.JsonSerializer = new MyJsonSerializer();
+client.JsonSerializer = new MyJsonSerializer(client.Options.EIO);
 ```
 
 ### Windows 7
