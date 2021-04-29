@@ -1,4 +1,8 @@
-## How to use
+# Breaking changes in 2.2.0
+
+SocketIOClient v2.2.0 makes `System.Text.Json` the default JSON serializer. If you'd like to continue to use `Newtonsoft.Json`, add the **SocketIOClient.Newtonsoft.Json** NuGet package and set your **JsonSerializer** to **NewtonsoftJsonSerializer** on your SocketIO instance. System.Text.Json is faster and uses less memory.
+
+# Simple example
 
 * If the server uses socket.io v3, please set EIO explicitly
 
@@ -9,9 +13,7 @@ var client = new SocketIO("http://localhost:11000/", new SocketIOOptions
 });
 ```
 
-### Example of usage
-
-#### Emit an event
+### Emit an event
 
 **Client:**
 
@@ -36,7 +38,7 @@ socket.on("hi", name => {
 });
 ```
 
-#### Emit with Ack
+### Emit with Ack
 
 **Client:**
 
@@ -63,7 +65,7 @@ socket.on("ack", (name, fn) => {
 });
 ```
 
-#### Emit with Binary
+### Emit with Binary
 
 **Client:**
 
@@ -111,7 +113,7 @@ socket.on("bytes", (name, data) => {
 });
 ```
 
-#### Get multiple response values
+### Get multiple response values
 
 **Client:**
 
@@ -134,10 +136,9 @@ client.On("change", response =>
     ChangeResponse resVal2 = response.GetValue<ChangeResponse>(1);
 
     // If you don't want to create a model, you can parse it like this
-    string message = response.GetValue(1).Value<string>("message");
-    int code = response.GetValue(1).Value<int>("code");
-
-    // More specific usage: https://github.com/jamesnk/newtonsoft.json
+    var obj = response.GetValue(1);
+    string message = obj.GetProperty("message").GetString();
+    int code = obj.GetProperty("code").GetInt32();
 });
 await client.ConnectAsync();
 ```
@@ -158,11 +159,7 @@ socket.on("change", (val1, val2) => {
 })
 ```
 
-#### SSL & Proxy
-
-SSL and Proxy are related to your program
-
-**.NET Core**
+### SSL & Proxy
 
 ```cs
 var proxy = new System.Net.WebProxy("http://example.com");
@@ -181,50 +178,59 @@ socket.Config = options =>
         return true;
     };
 	
-	// Set Proxy
+    // Set Proxy
     options.Proxy = proxy;
 };
 await client.ConnectAsync();
 ```
 
-**.NET Framework**
-
-.NET Framework is more complicated
+### Custom JsonSerializerOptions/System.Text.Json
 
 ```cs
-var proxy = new System.Net.WebProxy("http://example.com");
-proxy.Credentials = new NetworkCredential("username", "password");
-
-if (client.Socket is WebSocketSharpClient)
+class MyJsonSerializer : SystemTextJsonSerializer
 {
-    var socket = client.Socket as WebSocketSharpClient;
-    socket.EnabledSslProtocols = System.Security.Authentication.SslProtocols.Tls;
-    socket.Proxy = proxy;
-    socket.RemoteCertificateValidationCallback = (sender, certificate, chain, sslPolicyErrors) =>
-    {
-        if (sslPolicyErrors == System.Net.Security.SslPolicyErrors.None)
-        {
-            return true;
-        }
-        Console.WriteLine(sslPolicyErrors);
-        return false;
-    };
-}
-else
-{
-    var socket = client.Socket as ClientWebSocket;
-    System.Net.ServicePointManager.ServerCertificateValidationCallback = (sender, certificate, chain, sslPolicyErrors) =>
-    {
-        if (sslPolicyErrors == System.Net.Security.SslPolicyErrors.None)
-        {
-            return true;
-        }
-        Console.WriteLine(sslPolicyErrors);
-        return false;
-    };
+    public MyJsonSerializer(int eio) : base(eio) {}
 
-    // Set Proxy
-	socket.Config = options => options.Proxy = proxy;
+    public override JsonSerializerOptions CreateOptions()
+    {
+        var options = new JsonSerializerOption();
+        options.PropertyNameCaseInsensitive = true;
+        return options;
+    }
 }
-await client.ConnectAsync();
+
+// ...
+
+var client = new SocketIO("http://localhost:11000/");
+client.JsonSerializer = new MyJsonSerializer();
 ```
+
+### Custom JsonSerializerSettings/Newtonsoft.Json
+
+```cs
+class MyJsonSerializer : NewtonsoftJsonSerializer
+{
+    public MyJsonSerializer(int eio) : base(eio) {}
+
+    public override JsonSerializerSettings CreateOptions()
+    {
+        return new JsonSerializerSettings
+        {
+            ContractResolver = new global::Newtonsoft.Json.Serialization.DefaultContractResolver
+            {
+                NamingStrategy = new global::Newtonsoft.Json.Serialization.CamelCaseNamingStrategy()
+            },
+            Formatting = Formatting.Indented
+        };
+    }
+}
+
+// ...
+
+var client = new SocketIO("http://localhost:11000/");
+client.JsonSerializer = new MyJsonSerializer();
+```
+
+### Windows 7
+
+SocketIOClient does not support Windows 7. If your program will run on Windows 7, please uninstall SocketIOClient and install `SocketIOClient.Windows7` from NuGet
