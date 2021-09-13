@@ -1,236 +1,238 @@
-# Breaking changes in 2.2.0
+# Quick start
 
-SocketIOClient v2.2.0 makes `System.Text.Json` the default JSON serializer. If you'd like to continue to use `Newtonsoft.Json`, add the **SocketIOClient.Newtonsoft.Json** NuGet package and set your **JsonSerializer** to **NewtonsoftJsonSerializer** on your SocketIO instance. System.Text.Json is faster and uses less memory.
+Connect to the socket.io server, listen events and emit some data.
 
-# Simple example
+```cs
+var client = new SocketIO("http://localhost:11000/");
 
-* If the server uses socket.io v3, please set EIO explicitly
+client.On("hi", response =>
+{
+    // You can print the returned data first to decide what to do next.
+    // output: ["hi client"]
+    Console.WriteLine(response);
+
+    string text = response.GetValue<string>();
+
+    // The socket.io server code looks like this:
+    // socket.emit('hi', 'hi client');
+});
+
+client.On("test", response =>
+{
+    // You can print the returned data first to decide what to do next.
+    // output: ["ok",{"id":1,"name":"tom"}]
+    Console.WriteLine(response);
+    
+    // Get the first data in the response
+    string text = response.GetValue<string>();
+    // Get the second data in the response
+    var dto = response.GetValue<TestDTO>(1);
+
+    // The socket.io server code looks like this:
+    // socket.emit('hi', 'ok', { id: 1, name: 'tom'});
+});
+
+client.OnConnected += async (sender, e) =>
+{
+    // Emit a string
+    await client.EmitAsync("hi", "socket.io");
+
+    // Emit a string and an object
+    var dto = new TestDTO { Id = 123, Name = "bob" };
+    await client.EmitAsync("register", "source", dto);
+};
+await client.ConnectAsync();
+```
+
+## Options
+
+The way to override the default options is as follows:
 
 ```cs
 var client = new SocketIO("http://localhost:11000/", new SocketIOOptions
 {
-    EIO = 4
-});
-```
-
-### Emit an event
-
-**Client:**
-
-```cs
-var client = new SocketIO("http://localhost:11000/");
-client.On("hi", response =>
-{
-    string text = response.GetValue<string>();
-});
-client.OnConnected += async (sender, e) =>
-{
-    await client.EmitAsync("hi", ".net core");
-};
-await client.ConnectAsync();
-```
-
-**Server:**
-
-```ts
-socket.on("hi", name => {
-    socket.emit("hi", `hi ${name}, You are connected to the server`);
-});
-```
-
-### Emit with Ack
-
-**Client:**
-
-```cs
-var client = new SocketIO("http://localhost:11000/");
-client.OnConnected += async (sender, e) =>
-{
-    await client.EmitAsync("ack", response =>
+    Query = new List<KeyValuePair<string, string>>
     {
-        result = response.GetValue();
-    }, ".net core");
-};
-await client.ConnectAsync();
+        new KeyValuePair<string, string>("token", "abc123"),
+        new KeyValuePair<string, string>("key", "value")
+    }
+});
 ```
 
-**Server:**
+| Option | Default value | Description |
+| :- | :- | :- |
+| `Path` | `/socket.io` | name of the path that is captured on the server side |
+| `Reconnection` | `true` | whether to reconnect automatically |
+| `ReconnectionAttempts` | `int.MaxValue` | number of reconnection attempts before giving up |
+| `ReconnectionDelay` | `1000` | how long to initially wait before attempting a new reconnection. Affected by +/- `RandomizationFactor`, for example the default initial delay will be between 500 to 1500ms. |
+| `RandomizationFactor` | `0.5` | 0 <= RandomizationFactor <= 1 |
+| `ConnectionTimeout` | `20000` | connection timeout |
+| `Query` | `IEnumerable<KeyValuePair<string, string>>` | additional query parameters that are sent when connecting a namespace (then found in `socket.handshake.query` object on the server-side) |
+| `AutoUpgrade` | `true` | If websocket is available, it will be automatically upgrade to use websocket |
 
-```ts
+## Ack
+
+### The server executes the client's ack function
+
+**Client**
+
+```cs
+await client.EmitAsync("ack", response =>
+{
+    // You can print the returned data first to decide what to do next.
+    // output: [{"result":true,"message":"Prometheus - server"}]
+    Console.WriteLine(response);
+    var result = response.GetValue<BaseResult>();
+}, "Prometheus");
+```
+
+**Server**
+
+```js
 socket.on("ack", (name, fn) => {
     fn({
         result: true,
-        message: `ack(${name})`
+        message: `${name} - server`
     });
 });
 ```
 
-### Emit with Binary
+### The client executes the server's ack function
 
-**Client:**
+**Client**
 
 ```cs
-var client = new SocketIO("http://localhost:11000/");
-client.OnConnected += async (sender, e) =>
+client.On("ack2", async response =>
 {
-    await client.EmitAsync("bytes", name, new
-    {
-        source = "client001",
-        bytes = Encoding.UTF8.GetBytes(".net core")
-    });
-};
-
-client.On("bytes", response =>
-{
-    var result = response.GetValue<ByteResponse>();
+    // You can print the returned data first to decide what to do next.
+    // output: [1, 2]
+    Console.WriteLine(response);
+    int a = response.GetValue<int>();
+    int b = response.GetValue<int>(1);
+    
+    await response.CallbackAsync(b, a);
 });
-
-await client.ConnectAsync();
 ```
 
+**Server**
+
+```js
+socket.emit("ack2", 1, 2, (arg1, arg2) => {
+    console.log(`arg1: ${arg1}, arg2: ${arg2}`);
+});
+```
+
+The output of the server is:
+
+```
+arg1: 2, arg2: 1
+```
+
+## Binary messages
+
+This example shows how to emit and receive binary messages, The library uses System.Text.Json to serialize and deserialize json by default.
+
 ```cs
-class ByteResponse
+class FileDTO
 {
-    public string ClientSource { get; set; }
+    [JsonPropertyName("name")]
+    public string Name { get; set; }
 
-    public string Source { get; set; }
+    [JsonPropertyName("mimeType")]
+    public string MimeType { get; set; }
 
-    [JsonProperty("bytes")]
-    public byte[] Buffer { get; set; }
+    [JsonPropertyName("bytes")]
+    public byte[] Bytes { get; set; }
 }
 ```
 
-**Server:**
-
-```ts
-socket.on("bytes", (name, data) => {
-    const bytes = Buffer.from(data.bytes.toString() + " - server - " + name, "utf-8");
-    socket.emit("bytes", {
-        clientSource: data.source,
-        source: "server",
-        bytes
+```cs
+client.OnConnected += async (sender, e) =>
+{
+    await client.EmitAsync("upload", new FileDTO
+    {
+        Name = "template.html"
+        MimeType = "text/html",
+        bytes = Encoding.UTF8.GetBytes("<div>test</div>")
     });
+};
+
+client.On("new files", response =>
+{
+    // You can print the returned data first to decide what to do next.
+    // output: [{"name":"template.html","mimeType":"text/html","bytes":{"_placeholder":true,"num":0}}]
+    Console.WriteLine(response);
+    var result = response.GetValue<FileDTO>();
+    Console.WriteLine(Encoding.UTF8.GetString(result.Bytes))
 });
 ```
 
-### Get multiple response values
+## JsonSerializer
 
-**Client:**
+The library uses System.Text.Json to serialize and deserialize json by default, If you want to change JsonSerializerOptions, you can do this:
 
 ```cs
 var client = new SocketIO("http://localhost:11000/");
-client.OnConnected += async (sender, e) =>
+var jsonSerializer = socket.JsonSerializer as SystemTextJsonSerializer;
+jsonSerializer.OptionsProvider = () => new JsonSerializerOptions
 {
-    await client.EmitAsync("change", new
-    {
-        code = 200,
-        message = "val1"
-    }, "val2");
+    PropertyNameCaseInsensitive = true
 };
-client.On("change", response =>
-{
-    // You can get the JSON string of the response by calling response.ToString()
-    // After that you can decide how to parse the response data.
-    // For example: ["val2", { "code": 200, "message": "val1" }]
-    string resVal1 = response.GetValue<string>();
-    ChangeResponse resVal2 = response.GetValue<ChangeResponse>(1);
-
-    // If you don't want to create a model, you can parse it like this
-    var obj = response.GetValue(1);
-    string message = obj.GetProperty("message").GetString();
-    int code = obj.GetProperty("code").GetInt32();
-});
-await client.ConnectAsync();
 ```
+
+Of course you can also use Newtonsoft.Json library, for this, you need to install `SocketIOClient.Newtonsoft.Json` dependency.
 
 ```cs
-class ChangeResponse
+var jsonSerializer = new NewtonsoftJsonSerializer();
+jsonSerializer.OptionsProvider = () => new JsonSerializerSettings
 {
-    public int Code { get; set; }
-    public string Message { get; set; }
-}
-```
-
-**Server:**
-
-```ts
-socket.on("change", (val1, val2) => {
-    socket.emit("change", val2, val1);
-})
-```
-
-### SSL & Proxy
-
-```cs
-var proxy = new System.Net.WebProxy("http://example.com");
-proxy.Credentials = new NetworkCredential("username", "password");
-
-var socket = client.Socket as ClientWebSocket;
-socket.Config = options =>
-{
-    options.RemoteCertificateValidationCallback = (sender, certificate, chain, sslPolicyErrors) =>
+    ContractResolver = new DefaultContractResolver
     {
-        Console.WriteLine("SslPolicyErrors: " + sslPolicyErrors);
-        if (sslPolicyErrors == System.Net.Security.SslPolicyErrors.None)
-        {
-            return true;
-        }
-        return true;
-    };
-	
-    // Set Proxy
-    options.Proxy = proxy;
-};
-await client.ConnectAsync();
-```
-
-### Custom JsonSerializerOptions/System.Text.Json
-
-```cs
-class MyJsonSerializer : SystemTextJsonSerializer
-{
-    public MyJsonSerializer(int eio) : base(eio) {}
-
-    public override JsonSerializerOptions CreateOptions()
-    {
-        var options = new JsonSerializerOption();
-        options.PropertyNameCaseInsensitive = true;
-        return options;
+        NamingStrategy = new CamelCaseNamingStrategy()
     }
-}
-
-// ...
-
-var client = new SocketIO("http://localhost:11000/");
-client.JsonSerializer = new MyJsonSerializer(client.Options.EIO);
+};
+socket.JsonSerializer = jsonSerializer;
 ```
 
-### Custom JsonSerializerSettings/Newtonsoft.Json
+## ClientWebSocket Options
+
+You can set proxy and add headers for WebSocket client, etc.
 
 ```cs
-class MyJsonSerializer : NewtonsoftJsonSerializer
+var client = new SocketIO("http://localhost:11000/");
+client.ClientWebSocketProvider = () =>
 {
-    public MyJsonSerializer(int eio) : base(eio) {}
-
-    public override JsonSerializerSettings CreateOptions()
+    var clientWebSocket = new DefaultClientWebSocket
     {
-        return new JsonSerializerSettings
+        ConfigOptions = o =>
         {
-            ContractResolver = new global::Newtonsoft.Json.Serialization.DefaultContractResolver
+            var options = o as ClientWebSocketOptions;
+
+            var proxy = new WebProxy("http://example.com");
+            proxy.Credentials = new NetworkCredential("username", "password");
+            options.Proxy = proxy;
+
+            options.SetRequestHeader("key", "value");
+
+            options.RemoteCertificateValidationCallback = (sender, certificate, chain, sslPolicyErrors) =>
             {
-                NamingStrategy = new global::Newtonsoft.Json.Serialization.CamelCaseNamingStrategy()
-            },
-            Formatting = Formatting.Indented
-        };
-    }
-}
-
-// ...
-
-var client = new SocketIO("http://localhost:11000/");
-client.JsonSerializer = new MyJsonSerializer(client.Options.EIO);
+                Console.WriteLine("SslPolicyErrors: " + sslPolicyErrors);
+                if (sslPolicyErrors == System.Net.Security.SslPolicyErrors.None)
+                {
+                    return true;
+                }
+                return true;
+            };
+        }
+    };
+    return clientWebSocket;
+};
 ```
 
-### Windows 7
+## Windows 7 Support
 
-SocketIOClient does not support Windows 7. If your program will run on Windows 7, please uninstall SocketIOClient and install `SocketIOClient.Windows7` from NuGet
+The library uses System.Net.WebSockets.ClientWebSocket by default. Unfortunately, it does not support Windows 7 or Windows Server 2008 R2. You will get a PlatformNotSupportedException. To solve this problem, you need to install the `SocketIOClient.Windows7` dependency and then change the implementation of ClientWebSocket.
+
+```cs
+client.ClientWebSocketProvider = () => new ClientWebSocketManaged();
+```
